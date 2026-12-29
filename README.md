@@ -61,8 +61,8 @@ Dendra is a macOS desktop app built with Electron. It reaches the model with **S
 **Needs:** macOS 14+, Node 22.12+.
 
 ```bash
-git clone https://github.com/Moelafi/Dandra-chat.git
-cd Dandra-chat
+git clone https://github.com/Moelafi/Dendra-chat.git
+cd Dendra-chat
 (cd frontend && npm install)
 cd desktop
 npm install
