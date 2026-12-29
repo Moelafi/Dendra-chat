@@ -5,6 +5,8 @@
 
 **A chat app for thinking in branches, not in one long scroll.** 🌳
 
+<img src="docs/dendra.gif" width="100%" alt="Dendra demo" />
+
 Highlight any part of a reply and ask about it in a side branch, without derailing the main conversation. Bookmark the bits worth coming back to.
 Sign in with your ChatGPT account, and your chats are stored only on your Mac.
 
@@ -14,8 +16,6 @@ Sign in with your ChatGPT account, and your chats are stored only on your Mac.
 <img src="https://img.shields.io/badge/Electron-47848F?style=for-the-badge&logo=electron&logoColor=white" alt="Electron" />
 
 </div>
-
-<!-- Add a screenshot or short GIF here, e.g. ![Dendra](docs/screenshot.png) -->
 
 ---
 
