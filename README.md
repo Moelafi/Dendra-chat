@@ -45,9 +45,9 @@ Dendra treats a conversation as a **tree** instead of a list.
 
 Dendra has **no servers, no database in the cloud and no accounts of its own.** It's just an app on your Mac and your own ChatGPT account.
 
-- 🔑 **Sign in with ChatGPT.** You sign in with your own ChatGPT account, Dendra never sees your password and doesn't need an API key.
+- 🔑 **Sign in with ChatGPT.** You sign in with your own ChatGPT account. Dendra never sees your password and doesn't need an API key.
 - 🛰️ **Nothing in the middle.** Messages go straight from your Mac to OpenAI under your account, the same way ChatGPT itself works. No Dendra server ever sees them, and neither does anyone else.
-- 💾 **All chats live on your Mac**, in the app's IndexedDB (via [Dexie](https://dexie.org)): conversations, branches, messages and bookmarks. Nothing is synced or uploaded anywhere.
+- 💾 **All chats live on your Mac**, in the app's IndexedDB (via [idb](https://github.com/jakearchibald/idb)): conversations, branches, messages and bookmarks. Nothing is synced or uploaded anywhere.
 - 🎯 **The model only sees what it needs.** Each request sends just the path from the start of the conversation to the message being answered, not your other branches or other chats.
 - 🛡️ **Sign-in tokens are locked away.** They stay in Electron's main process, encrypted with the macOS Keychain (`safeStorage`) under `~/Library/Application Support/Dendra/`. The interface only ever sees your session status and the text of replies.
 - 🗑️ **Deleting is really deleting.** Remove a chat or branch and it's gone from local storage.
@@ -61,15 +61,49 @@ Dendra is a macOS desktop app built with Electron. It reaches the model with **S
 **Needs:** macOS 14+, Node 22.12+.
 
 ```bash
+git clone https://github.com/Moelafi/Dandra-chat.git
+cd Dandra-chat
+(cd frontend && npm install)
 cd desktop
 npm install
 npm run dev
 ```
 
-This starts the frontend dev server if it isn't already running, builds the Electron main process and opens the Dendra window. Click **Continue with ChatGPT**, sign in in your browser and allow plan usage. You can check your usage or sign out from the account menu at the bottom of the sidebar.
+`npm run dev` starts the frontend dev server if it isn't already running, builds the Electron main process and opens the Dendra window. Click **Continue with ChatGPT**, sign in in your browser and allow plan usage. You can check your usage or sign out from the account menu at the bottom of the sidebar.
 
 > 💡 If `npm run dev` starts Electron as plain Node, your terminal has `ELECTRON_RUN_AS_NODE` set (VS Code's terminal does this). The dev script removes it for the Electron process, but launching Electron another way may need `unset ELECTRON_RUN_AS_NODE`.
 
-## 📜 Licensing note
+### 📦 Build an installer
+
+```bash
+(cd frontend && npm install)
+cd desktop
+npm install
+npm run dist        # Mac with Apple Silicon → desktop/release/Dendra-<version>-arm64.dmg
+```
+
+Pick the command for the computer you're building for:
+
+| Command | Builds | For |
+| --- | --- | --- |
+| `npm run dist` (or `dist:mac`) | `Dendra-<version>-arm64.dmg` | Macs with Apple Silicon (M1 and later) |
+| `npm run dist:mac-intel` | `Dendra-<version>-x64.dmg` | Intel Macs |
+| `npm run dist:mac-universal` | `Dendra-<version>-universal.dmg` | Any Mac (one larger file) |
+| `npm run dist:win` | `Dendra-<version>-x64-setup.exe` | Most Windows PCs |
+| `npm run dist:win-arm` | `Dendra-<version>-arm64-setup.exe` | Windows on ARM |
+| `npm run dist:all` | all of the above except universal | Everything at once |
+
+Each command builds the frontend, bundles it into the app and packages it with [electron-builder](https://www.electron.build) into `desktop/release/`. It empties `release/` first, so to get several installers, use `dist:all` instead of running the commands one after another. Windows installers can be built on a Mac; no Windows machine or Wine needed.
+
+The installers aren't signed:
+
+- **macOS** will block the app the first time you open it (signing and notarizing need an Apple Developer account). Open it once, then click **Open Anyway** under **System Settings → Privacy & Security**.
+- **Windows** SmartScreen may warn that the app is from an unknown publisher. Click **More info → Run anyway**. The installer sets Dendra up for the current user, with Start menu and desktop shortcuts.
+
+> ⚠️ Dendra is developed and tested on macOS. The Windows installer builds, but the app hasn't been tried on Windows yet.
+
+## 📜 License
+
+Dendra's own code is [MIT](LICENSE).
 
 The sign-in uses OpenAI's Sign in with ChatGPT SDK (`@siwc/local`). It isn't published on npm, so it's vendored unmodified in [`desktop/vendor/siwc-local`](desktop/vendor/siwc-local). It's under OpenAI's **noncommercial** DevKit license: fine for personal and open-source apps that run on your own machine, not for a paid product.

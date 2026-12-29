@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { FiAlertTriangle, FiBookmark, FiCheck, FiCopy, FiCornerDownRight, FiRefreshCw, FiTrash2 } from 'react-icons/fi'
 import { LuGitBranch } from 'react-icons/lu'
 import { useOnClickOutside } from 'usehooks-ts'
-import { db } from '../db/db'
+import { remove } from '../db/db'
 import type { Bookmark, MsgNode, Thread } from '../db/types'
 import { useCopy } from '../hooks/useCopy'
 import { retry } from '../lib/chat'
@@ -254,7 +254,7 @@ function HitPopover({ hits, onClose }: { hits: { x: number; y: number; items: Hi
               type="button"
               onClick={() => {
                 onClose()
-                void db.bookmarks.delete(h.bookmark.id)
+                void remove('bookmarks', h.bookmark.id)
               }}
               className="rounded-lg p-1 text-faint hover:bg-surface hover:text-red-300"
               title="Remove bookmark"

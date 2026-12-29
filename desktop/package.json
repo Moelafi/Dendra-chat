@@ -10,7 +10,15 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "dist:prepare": "node -e \"require('fs').rmSync('release',{recursive:true,force:true})\" && npm --prefix ../frontend run build && node scripts/build.mjs",
+    "dist": "npm run dist:mac",
+    "dist:mac": "npm run dist:prepare && electron-builder --mac dmg --arm64",
+    "dist:mac-intel": "npm run dist:prepare && electron-builder --mac dmg --x64",
+    "dist:mac-universal": "npm run dist:prepare && electron-builder --mac dmg --universal",
+    "dist:win": "npm run dist:prepare && electron-builder --win nsis --x64",
+    "dist:win-arm": "npm run dist:prepare && electron-builder --win nsis --arm64",
+    "dist:all": "npm run dist:prepare && electron-builder --mac dmg --win nsis --x64 --arm64"
   },
   "dependencies": {
     "jose": "^6.2.12",
@@ -21,8 +29,43 @@
     "@types/node": "^24.13.3",
     "@types/proper-lockfile": "^4.1.4",
     "electron": "^44.9.0",
+    "electron-builder": "^26.15.3",
     "esbuild": "^0.28.2",
     "prettier": "3.9.10",
     "typescript": "~6.0.2"
+  },
+  "build": {
+    "appId": "io.github.moelafi.dendra",
+    "productName": "Dendra",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "!dist/**/*.map",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../frontend/dist",
+        "to": "renderer"
+      }
+    ],
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "minimumSystemVersion": "14.0"
+    },
+    "dmg": {
+      "title": "Dendra"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "artifactName": "${productName}-${version}-${arch}-setup.${ext}"
+    }
   }
 }

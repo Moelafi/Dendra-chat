@@ -1,5 +1,5 @@
 import { nanoid } from 'nanoid'
-import { db } from './db'
+import { get, where, write } from './db'
 import { threadSubtree } from './tree'
 import type { Bookmark, Conversation, MsgNode, Role, TextSpan, Thread } from './types'
 
@@ -26,9 +26,9 @@ export async function createConversation(title = 'New chat'): Promise<Conversati
     createdAt: t,
     updatedAt: t,
   }
-  await db.transaction('rw', db.conversations, db.threads, async () => {
-    await db.conversations.add(conv)
-    await db.threads.add(main)
+  await write(['conversations', 'threads'], async (tx) => {
+    await tx.objectStore('conversations').add(conv)
+    await tx.objectStore('threads').add(main)
   })
   return conv
 }
@@ -40,8 +40,10 @@ export async function appendMessage(
   content: string,
   extra: Partial<Pick<MsgNode, 'status' | 'model' | 'anchor'>> = {},
 ): Promise<MsgNode> {
-  return db.transaction('rw', db.threads, db.nodes, db.conversations, async () => {
-    const thread = await db.threads.get(threadId)
+  return write(['threads', 'nodes', 'conversations'], async (tx) => {
+    const threads = tx.objectStore('threads')
+    const conversations = tx.objectStore('conversations')
+    const thread = await threads.get(threadId)
     if (!thread) throw new Error(`Thread ${threadId} not found`)
     const t = now()
     const node: MsgNode = {
@@ -55,9 +57,10 @@ export async function appendMessage(
       createdAt: t,
       ...extra,
     }
-    await db.nodes.add(node)
-    await db.threads.update(threadId, { headNodeId: node.id, updatedAt: t })
-    await db.conversations.update(thread.conversationId, { updatedAt: t })
+    await tx.objectStore('nodes').add(node)
+    await threads.put({ ...thread, headNodeId: node.id, updatedAt: t })
+    const conv = await conversations.get(thread.conversationId)
+    if (conv) await conversations.put({ ...conv, updatedAt: t })
     return node
   })
 }
@@ -71,7 +74,7 @@ export async function createBranch(
   anchor?: TextSpan,
   opts: { unread?: boolean } = {},
 ): Promise<Thread> {
-  const parent = await db.threads.get(parentThreadId)
+  const parent = await get('threads', parentThreadId)
   if (!parent) throw new Error(`Thread ${parentThreadId} not found`)
   const t = now()
   const thread: Thread = {
@@ -87,7 +90,7 @@ export async function createBranch(
     createdAt: t,
     updatedAt: t,
   }
-  await db.threads.add(thread)
+  await write(['threads'], (tx) => tx.objectStore('threads').add(thread))
   return thread
 }
 
@@ -99,15 +102,20 @@ export interface DeletePlan {
 
 /** What deleting a branch would remove: it, its sub-branches, their messages and bookmarks. */
 export async function planThreadDelete(threadId: string): Promise<DeletePlan> {
-  const thread = await db.threads.get(threadId)
+  const thread = await get('threads', threadId)
   if (!thread) return { threadIds: [], nodeIds: [], bookmarkIds: [] }
-  const threads = await db.threads.where('conversationId').equals(thread.conversationId).toArray()
+  const threads = await where('threads', 'conversationId', thread.conversationId)
   const threadIds = threadSubtree(threads, threadId).map((t) => t.id)
-  const nodeIds = (await db.nodes.where('threadId').anyOf(threadIds).primaryKeys()) as string[]
+  const inThreads = new Set(threadIds)
+  const nodeIds = (await where('nodes', 'conversationId', thread.conversationId))
+    .filter((n) => inThreads.has(n.threadId))
+    .map((n) => n.id)
+  const inNodes = new Set(nodeIds)
   // Bookmarks on the branch's own messages, plus ones made while viewing it (on inherited messages).
-  const onNodes = (await db.bookmarks.where('nodeId').anyOf(nodeIds).primaryKeys()) as string[]
-  const madeHere = (await db.bookmarks.where('threadId').anyOf(threadIds).primaryKeys()) as string[]
-  return { threadIds, nodeIds, bookmarkIds: [...new Set([...onNodes, ...madeHere])] }
+  const bookmarkIds = (await where('bookmarks', 'conversationId', thread.conversationId))
+    .filter((b) => inNodes.has(b.nodeId) || inThreads.has(b.threadId))
+    .map((b) => b.id)
+  return { threadIds, nodeIds, bookmarkIds }
 }
 
 /** Everything a branch delete removed, so it can be put back. */
@@ -119,55 +127,70 @@ export interface BranchSnapshot {
 
 /** Delete a branch and its sub-branches, returning a snapshot for undo. */
 export async function deleteThread(threadId: string): Promise<BranchSnapshot | null> {
-  const thread = await db.threads.get(threadId)
+  const thread = await get('threads', threadId)
   if (!thread) return null
   if (!thread.parentThreadId) {
     await deleteConversation(thread.conversationId)
     return null
   }
   const plan = await planThreadDelete(threadId)
-  return db.transaction('rw', db.threads, db.nodes, db.bookmarks, async () => {
+  return write(['threads', 'nodes', 'bookmarks'], async (tx) => {
+    const threads = tx.objectStore('threads')
+    const nodes = tx.objectStore('nodes')
+    const bookmarks = tx.objectStore('bookmarks')
     const snapshot: BranchSnapshot = {
-      threads: (await db.threads.bulkGet(plan.threadIds)).filter((t): t is Thread => !!t),
-      nodes: (await db.nodes.bulkGet(plan.nodeIds)).filter((n): n is MsgNode => !!n),
-      bookmarks: (await db.bookmarks.bulkGet(plan.bookmarkIds)).filter((b): b is Bookmark => !!b),
+      threads: (await Promise.all(plan.threadIds.map((id) => threads.get(id)))).filter((t): t is Thread => !!t),
+      nodes: (await Promise.all(plan.nodeIds.map((id) => nodes.get(id)))).filter((n): n is MsgNode => !!n),
+      bookmarks: (await Promise.all(plan.bookmarkIds.map((id) => bookmarks.get(id)))).filter((b): b is Bookmark => !!b),
     }
-    await db.bookmarks.bulkDelete(plan.bookmarkIds)
-    await db.nodes.bulkDelete(plan.nodeIds)
-    await db.threads.bulkDelete(plan.threadIds)
+    await Promise.all([
+      ...plan.bookmarkIds.map((id) => bookmarks.delete(id)),
+      ...plan.nodeIds.map((id) => nodes.delete(id)),
+      ...plan.threadIds.map((id) => threads.delete(id)),
+    ])
     return snapshot
   })
 }
 
 /** Undo a branch delete. Interrupted replies come back as "stopped" so they can be retried. */
 export async function restoreSnapshot(snapshot: BranchSnapshot): Promise<void> {
-  await db.transaction('rw', db.threads, db.nodes, db.bookmarks, async () => {
-    await db.threads.bulkPut(snapshot.threads)
-    await db.nodes.bulkPut(
-      snapshot.nodes.map((n) => (n.status === 'streaming' ? { ...n, status: 'stopped' as const } : n)),
-    )
-    await db.bookmarks.bulkPut(snapshot.bookmarks)
+  await write(['threads', 'nodes', 'bookmarks'], async (tx) => {
+    await Promise.all([
+      ...snapshot.threads.map((t) => tx.objectStore('threads').put(t)),
+      ...snapshot.nodes.map((n) =>
+        tx.objectStore('nodes').put(n.status === 'streaming' ? { ...n, status: 'stopped' } : n),
+      ),
+      ...snapshot.bookmarks.map((b) => tx.objectStore('bookmarks').put(b)),
+    ])
   })
 }
 
 export async function deleteConversation(conversationId: string): Promise<void> {
-  await db.transaction('rw', [db.conversations, db.threads, db.nodes, db.bookmarks], async () => {
-    await db.bookmarks.where('conversationId').equals(conversationId).delete()
-    await db.nodes.where('conversationId').equals(conversationId).delete()
-    await db.threads.where('conversationId').equals(conversationId).delete()
-    await db.conversations.delete(conversationId)
+  await write(['conversations', 'threads', 'nodes', 'bookmarks'], async (tx) => {
+    const stores = ['bookmarks', 'nodes', 'threads'] as const
+    const keys = await Promise.all(
+      stores.map((s) => tx.objectStore(s).index('conversationId').getAllKeys(conversationId)),
+    )
+    await Promise.all([
+      ...stores.flatMap((s, i) => keys[i].map((id) => tx.objectStore(s).delete(id))),
+      tx.objectStore('conversations').delete(conversationId),
+    ])
   })
 }
 
 export async function addBookmark(b: Omit<Bookmark, 'id' | 'createdAt'>): Promise<Bookmark> {
   const bookmark: Bookmark = { ...b, id: nanoid(), createdAt: now() }
-  await db.bookmarks.add(bookmark)
+  await write(['bookmarks'], (tx) => tx.objectStore('bookmarks').add(bookmark))
   return bookmark
 }
 
 /** Streams interrupted by a reload or closed tab can never finish; mark them stopped. */
 export async function recoverInterruptedStreams(): Promise<void> {
-  await db.nodes.where('status').equals('streaming').modify({ status: 'stopped' })
+  await write(['nodes'], async (tx) => {
+    const nodes = tx.objectStore('nodes')
+    const streaming = await nodes.index('status').getAll('streaming')
+    await Promise.all(streaming.map((n) => nodes.put({ ...n, status: 'stopped' })))
+  })
 }
 
 export function truncate(s: string, n: number): string {

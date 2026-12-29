@@ -12,7 +12,7 @@ import { clamp, ResizeHandle } from './components/ResizeHandle'
 import { Notice } from './components/Notice'
 import { SelectionToolbar } from './components/SelectionToolbar'
 import { Sidebar } from './components/Sidebar'
-import { db } from './db/db'
+import { get, update } from './db/db'
 import { recoverInterruptedStreams } from './db/ops'
 import { navigate, useUI } from './store/ui'
 
@@ -78,9 +78,9 @@ export default function App() {
   // at a thread that was deleted since; fall back to a new chat then.
   useEffect(() => {
     if (!currentThreadId) return
-    void db.threads.get(currentThreadId).then((t) => {
+    void get('threads', currentThreadId).then((t) => {
       if (!t && useUI.getState().currentThreadId === currentThreadId) navigate(null, undefined, { replace: true })
-      else if (t?.unread) void db.threads.update(t.id, { unread: false })
+      else if (t?.unread) void update('threads', t.id, { unread: false })
     })
   }, [currentThreadId])
 

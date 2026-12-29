@@ -1,20 +1,28 @@
-import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
 import { FiChevronRight, FiEdit2, FiMessageSquare, FiPlus, FiSidebar, FiTrash2 } from 'react-icons/fi'
 import { LuGitBranch } from 'react-icons/lu'
-import { db } from '../db/db'
+import { getAll, update } from '../db/db'
 import { deleteConversation } from '../db/ops'
 import { threadSubtree } from '../db/tree'
 import type { Conversation, Thread } from '../db/types'
+import { useLiveQuery } from '../hooks/useLiveQuery'
 import { closeBranch } from '../lib/branches'
 import { AccountMenu } from './AccountMenu'
 import { Logo } from './Logo'
 import { navigate, useUI } from '../store/ui'
 
 export function Sidebar({ onCollapse }: { onCollapse: () => void }) {
-  const conversations = useLiveQuery(() => db.conversations.orderBy('updatedAt').reverse().toArray(), [])
+  const conversations = useLiveQuery(
+    async () => (await getAll('conversations')).sort((a, b) => b.updatedAt - a.updatedAt),
+    [],
+    ['conversations'],
+  )
   // Oldest first, so the newest branch sits at the bottom of each list.
-  const threads = useLiveQuery(async () => (await db.threads.toArray()).sort((a, b) => a.createdAt - b.createdAt), [])
+  const threads = useLiveQuery(
+    async () => (await getAll('threads')).sort((a, b) => a.createdAt - b.createdAt),
+    [],
+    ['threads'],
+  )
 
   return (
     <aside className="flex h-full flex-col">
@@ -71,7 +79,7 @@ function ConversationItem({ conversation, threads }: { conversation: Conversatio
         onClick={() => navigate(conversation.mainThreadId)}
         toggle={branches.length ? { open, onToggle: () => setOpen(!open) } : undefined}
         hiddenUnread={!open && threads.some((t) => t.unread)}
-        onRename={(title) => db.conversations.update(conversation.id, { title, titled: true })}
+        onRename={(title) => update('conversations', conversation.id, { title, titled: true })}
         onDelete={async () => {
           if (!confirm(`Delete "${conversation.title}" and all ${threads.length - 1} branches?`)) return
           if (active) navigate(null, undefined, { replace: true })
@@ -110,7 +118,7 @@ function BranchItem({
         unread={!!thread.unread}
         toggle={children.length ? { open, onToggle: () => setOpen(!open) } : undefined}
         hiddenUnread={!open && threadSubtree(threads, thread.id).some((t) => t.id !== thread.id && t.unread)}
-        onRename={(title) => db.threads.update(thread.id, { title, titled: true })}
+        onRename={(title) => update('threads', thread.id, { title, titled: true })}
         onDelete={() => closeBranch(thread.id)}
       />
       {open &&

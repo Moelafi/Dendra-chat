@@ -22,6 +22,12 @@ export interface Focus {
   nonce: number
 }
 
+/** Selected text waiting to be dropped into the composer of the thread it was selected in. */
+export interface PendingQuote {
+  threadId: string
+  text: string
+}
+
 /** Jump requests only apply briefly, so views mounted later don't replay old jumps. */
 export const isFreshFocus = (f: Focus | null): f is Focus => !!f && Date.now() - f.nonce < 4000
 
@@ -41,6 +47,7 @@ interface UIState {
   /** ChatGPT account session (desktop app only; null in the browser). */
   session: SessionState | null
   graphFullscreen: boolean
+  quote: PendingQuote | null
   /** Small transient message, e.g. "Asked in a new branch · Open". */
   notice: Notice | null
   showNotice: (n: Omit<Notice, 'id'>) => void
@@ -49,6 +56,7 @@ interface UIState {
   setSession: (session: SessionState) => void
   setModel: (model: string) => void
   setGraphFullscreen: (v: boolean) => void
+  quoteInComposer: (threadId: string, text: string) => void
   focusNode: (nodeId: string, start?: number, end?: number) => void
 }
 
@@ -66,6 +74,7 @@ export const useUI = create<UIState>()(
       model: '',
       session: null,
       graphFullscreen: false,
+      quote: null,
       notice: null,
       showNotice: (n) => set({ notice: { ...n, id: Date.now() } }),
       dismissNotice: () => set({ notice: null }),
@@ -74,6 +83,7 @@ export const useUI = create<UIState>()(
       setSession: (session) => set({ session }),
       setModel: (model) => set({ model }),
       setGraphFullscreen: (graphFullscreen) => set({ graphFullscreen }),
+      quoteInComposer: (threadId, text) => set({ quote: { threadId, text } }),
       focusNode: (nodeId, start, end) => set({ focus: { nodeId, start, end, nonce: Date.now() } }),
     }),
     {

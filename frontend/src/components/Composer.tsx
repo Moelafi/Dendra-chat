@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FiArrowUp, FiCheck, FiChevronDown, FiSquare } from 'react-icons/fi'
 import { useOnClickOutside } from 'usehooks-ts'
 import { sendMessage, stop } from '../lib/chat'
@@ -18,6 +18,37 @@ export function Composer({ threadId, streamingNodeId, placeholder, onStarted, au
   const ref = useRef<HTMLTextAreaElement>(null)
   const model = useUI((s) => s.model)
 
+  function resize() {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`
+  }
+
+  // "Quote" in the selection toolbar: add the snippet as a Markdown quote, then let the user type below it.
+  useEffect(
+    () =>
+      useUI.subscribe(({ quote }) => {
+        if (!quote || quote.threadId !== threadId) return
+        useUI.setState({ quote: null })
+        const block = quote.text
+          .trim()
+          .split('\n')
+          .map((line) => `> ${line}`)
+          .join('\n')
+        setText((t) => `${t.trim() ? `${t.trimEnd()}\n\n` : ''}${block}\n\n`)
+        requestAnimationFrame(() => {
+          const el = ref.current
+          if (!el) return
+          resize()
+          el.focus()
+          el.setSelectionRange(el.value.length, el.value.length)
+          el.scrollTop = el.scrollHeight
+        })
+      }),
+    [threadId],
+  )
+
   function submit() {
     const value = text.trim()
     if (!value || streamingNodeId || !model) return
@@ -35,9 +66,7 @@ export function Composer({ threadId, streamingNodeId, placeholder, onStarted, au
         rows={1}
         onChange={(e) => {
           setText(e.target.value)
-          const el = e.target
-          el.style.height = 'auto'
-          el.style.height = `${Math.min(el.scrollHeight, 240)}px`
+          resize()
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {

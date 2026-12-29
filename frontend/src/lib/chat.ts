@@ -1,5 +1,5 @@
 import { fetchTitle, streamChat, type ApiMessage } from '../api/client'
-import { db } from '../db/db'
+import { get, update, where } from '../db/db'
 import { appendMessage, createConversation, truncate } from '../db/ops'
 import { indexNodes, pathTo, toModelContent } from '../db/tree'
 import type { MsgNode, TextSpan } from '../db/types'
@@ -8,7 +8,7 @@ import { useUI } from '../store/ui'
 const controllers = new Map<string, AbortController>()
 
 async function contextFor(conversationId: string, headId: string): Promise<ApiMessage[]> {
-  const nodes = await db.nodes.where('conversationId').equals(conversationId).toArray()
+  const nodes = await where('nodes', 'conversationId', conversationId)
   return pathTo(indexNodes(nodes), headId)
     .filter((n) => n.content.trim() || n.anchor)
     .map((n) => ({ role: n.role, content: toModelContent(n) }))
@@ -23,7 +23,7 @@ async function runAssistant(node: MsgNode, model: string): Promise<boolean> {
   let flushTimer: ReturnType<typeof setTimeout> | null = null
   const flush = () => {
     flushTimer = null
-    void db.nodes.update(node.id, { content })
+    void update('nodes', node.id, { content })
   }
   try {
     await streamChat(
@@ -36,12 +36,12 @@ async function runAssistant(node: MsgNode, model: string): Promise<boolean> {
       controller.signal,
     )
     if (flushTimer) clearTimeout(flushTimer)
-    await db.nodes.update(node.id, { content, status: 'complete', error: undefined })
+    await update('nodes', node.id, { content, status: 'complete', error: undefined })
     return true
   } catch (err) {
     if (flushTimer) clearTimeout(flushTimer)
     const aborted = controller.signal.aborted
-    await db.nodes.update(node.id, {
+    await update('nodes', node.id, {
       content,
       status: aborted ? 'stopped' : 'error',
       error: aborted ? undefined : (err as Error).message,
@@ -76,9 +76,9 @@ export function isStreaming(nodeId: string): boolean {
 }
 
 export async function retry(nodeId: string, model: string): Promise<void> {
-  const node = await db.nodes.get(nodeId)
+  const node = await get('nodes', nodeId)
   if (!node || node.role !== 'assistant' || controllers.has(nodeId)) return
-  await db.nodes.update(nodeId, { content: '', status: 'streaming', error: undefined, model })
+  await update('nodes', nodeId, { content: '', status: 'streaming', error: undefined, model })
   const ok = await runAssistant({ ...node, model }, model)
   if (ok) void autoTitle(node.threadId)
 }
@@ -89,17 +89,17 @@ export function stop(nodeId: string): void {
 
 /** Title the conversation (main thread) or the branch after its first successful exchange. */
 async function autoTitle(threadId: string): Promise<void> {
-  const thread = await db.threads.get(threadId)
+  const thread = await get('threads', threadId)
   if (!thread) return
-  const nodes = await db.nodes.where('threadId').equals(threadId).sortBy('createdAt')
+  const nodes = (await where('nodes', 'threadId', threadId)).sort((a, b) => a.createdAt - b.createdAt)
   const exchange = nodes.slice(0, 2).map((n) => ({ role: n.role, content: toModelContent(n) }))
   if (thread.parentThreadId === null) {
-    const conv = await db.conversations.get(thread.conversationId)
+    const conv = await get('conversations', thread.conversationId)
     if (!conv || conv.titled) return
     const title = await fetchTitle(exchange, useUI.getState().model)
-    if (title) await db.conversations.update(conv.id, { title, titled: true })
+    if (title) await update('conversations', conv.id, { title, titled: true })
   } else if (!thread.titled) {
     const title = await fetchTitle(exchange, useUI.getState().model)
-    if (title) await db.threads.update(thread.id, { title, titled: true })
+    if (title) await update('threads', thread.id, { title, titled: true })
   }
 }

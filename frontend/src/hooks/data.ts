@@ -1,12 +1,12 @@
-import { useLiveQuery } from 'dexie-react-hooks'
 import { useMemo } from 'react'
-import { db } from '../db/db'
+import { get, read, where } from '../db/db'
 import { indexNodes, pathTo } from '../db/tree'
 import type { Bookmark, MsgNode, Thread } from '../db/types'
 import { useUI } from '../store/ui'
+import { useLiveQuery } from './useLiveQuery'
 
 export function useThread(threadId: string | null) {
-  return useLiveQuery(() => (threadId ? db.threads.get(threadId) : undefined), [threadId])
+  return useLiveQuery(async () => (threadId ? get('threads', threadId) : undefined), [threadId], ['threads'])
 }
 
 /** Conversation currently on screen. */
@@ -17,22 +17,23 @@ export function useActiveConversationId(): string | null {
 
 export function useConversationData(conversationId: string | null) {
   const nodes = useLiveQuery(
-    () => (conversationId ? db.nodes.where('conversationId').equals(conversationId).toArray() : []),
+    async () => (conversationId ? where('nodes', 'conversationId', conversationId) : []),
     [conversationId],
+    ['nodes'],
   )
   const threads = useLiveQuery(
     // Oldest first: branch menus and chips list the newest last.
     async () =>
       conversationId
-        ? (await db.threads.where('conversationId').equals(conversationId).toArray()).sort(
-            (a, b) => a.createdAt - b.createdAt,
-          )
+        ? (await where('threads', 'conversationId', conversationId)).sort((a, b) => a.createdAt - b.createdAt)
         : [],
     [conversationId],
+    ['threads'],
   )
   const bookmarks = useLiveQuery(
-    () => (conversationId ? db.bookmarks.where('conversationId').equals(conversationId).toArray() : []),
+    async () => (conversationId ? where('bookmarks', 'conversationId', conversationId) : []),
     [conversationId],
+    ['bookmarks'],
   )
   return { nodes: nodes ?? [], threads: threads ?? [], bookmarks: bookmarks ?? [] }
 }
@@ -56,25 +57,27 @@ export function useThreadView(threadId: string | null): ThreadView {
   // Separate queries can briefly see a head whose node isn't loaded yet: an empty path,
   // which collapses the chat and resets its scroll position.
   const data = useLiveQuery(
-    () =>
+    async () =>
       threadId
-        ? db.transaction('r', db.threads, db.nodes, db.bookmarks, async () => {
-            const thread = await db.threads.get(threadId)
+        ? read(['threads', 'nodes', 'bookmarks'], async (tx) => {
+            const thread = await tx.objectStore('threads').get(threadId)
             if (!thread) return undefined
-            const byConversation = { conversationId: thread.conversationId }
+            const id = thread.conversationId
             const [nodes, threads, bookmarks] = await Promise.all([
-              db.nodes.where(byConversation).toArray(),
+              tx.objectStore('nodes').index('conversationId').getAll(id),
               // Oldest first: branch menus and chips list the newest last.
-              db.threads
-                .where(byConversation)
-                .toArray()
+              tx
+                .objectStore('threads')
+                .index('conversationId')
+                .getAll(id)
                 .then((ts) => ts.sort((a, b) => a.createdAt - b.createdAt)),
-              db.bookmarks.where(byConversation).toArray(),
+              tx.objectStore('bookmarks').index('conversationId').getAll(id),
             ])
             return { thread, nodes, threads, bookmarks }
           })
         : undefined,
     [threadId],
+    ['threads', 'nodes', 'bookmarks'],
   )
   const thread = data?.thread
   const nodes = data?.nodes ?? NONE.nodes

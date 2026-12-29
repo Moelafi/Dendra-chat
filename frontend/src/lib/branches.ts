@@ -1,4 +1,4 @@
-import { db } from '../db/db'
+import { get } from '../db/db'
 import { deleteThread, planThreadDelete, restoreSnapshot, truncate } from '../db/ops'
 import { navigate, useUI } from '../store/ui'
 import { stop } from './chat'
@@ -8,7 +8,7 @@ import { stop } from './chat'
  * bookmarks, step back to where it started if we're inside it, and offer Undo.
  */
 export async function closeBranch(threadId: string): Promise<void> {
-  const thread = await db.threads.get(threadId)
+  const thread = await get('threads', threadId)
   if (!thread?.parentThreadId) return
   const plan = await planThreadDelete(threadId)
   for (const nodeId of plan.nodeIds) stop(nodeId)

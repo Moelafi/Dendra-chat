@@ -1,11 +1,11 @@
-import { useLiveQuery } from 'dexie-react-hooks'
 import { Fragment, useRef, useState } from 'react'
 import { FiArrowLeft, FiArrowRight, FiChevronDown, FiChevronRight, FiMessageSquare, FiX } from 'react-icons/fi'
 import { LuGitBranch } from 'react-icons/lu'
 import { useOnClickOutside } from 'usehooks-ts'
-import { db } from '../db/db'
+import { get } from '../db/db'
 import { threadAncestry } from '../db/tree'
 import type { Thread } from '../db/types'
+import { useLiveQuery } from '../hooks/useLiveQuery'
 import { closeBranch } from '../lib/branches'
 import { navigate, useUI } from '../store/ui'
 
@@ -17,8 +17,9 @@ export function ThreadHeader({ thread, threads }: { thread: Thread | undefined; 
   const canBack = useUI((s) => s.canBack)
   const canForward = useUI((s) => s.canForward)
   const conversation = useLiveQuery(
-    () => (thread ? db.conversations.get(thread.conversationId) : undefined),
+    async () => (thread ? get('conversations', thread.conversationId) : undefined),
     [thread?.conversationId],
+    ['conversations'],
   )
   const crumbs = thread ? threadAncestry(threads, thread.id) : []
   const children = thread ? threads.filter((t) => t.parentThreadId === thread.id) : []

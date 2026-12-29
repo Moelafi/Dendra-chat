@@ -1,7 +1,7 @@
-import { app, BrowserWindow, ipcMain, safeStorage, shell, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, ipcMain, net, protocol, safeStorage, shell, type IpcMainInvokeEvent } from 'electron'
 import { existsSync, renameSync } from 'node:fs'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, relative } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { CHATGPT_USAGE_URL, ChatGPTError, createChatGPT, type SessionState } from '../vendor/siwc-local/src/index.js'
 import { createElectronCredentialEncryption } from './credential-encryption.js'
 
@@ -13,11 +13,50 @@ import { createElectronCredentialEncryption } from './credential-encryption.js'
  */
 
 const here = fileURLToPath(new URL('.', import.meta.url))
-const RENDERER_URL = process.env.DENDRA_RENDERER_URL ?? 'http://localhost:5173'
-const rendererOrigin = new URL(RENDERER_URL).origin
+
+/*
+ * In development the renderer comes from the Vite dev server. The packaged app serves the
+ * built frontend (copied to Resources/renderer) from its own app:// scheme instead.
+ * IndexedDB is per origin, so chats made in development don't show up in the packaged app.
+ */
+const RENDERER_URL =
+  process.env.DENDRA_RENDERER_URL ?? (app.isPackaged ? 'app://dendra/index.html' : 'http://localhost:5173')
+const rendererDir = join(process.resourcesPath, 'renderer')
+
+if (app.isPackaged) {
+  // Standard + secure gives app:// a real origin with IndexedDB, localStorage and fetch.
+  protocol.registerSchemesAsPrivileged([
+    { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  ])
+}
+
+function serveRenderer() {
+  protocol.handle('app', (request) => {
+    const { host, pathname } = new URL(request.url)
+    const file = join(rendererDir, decodeURIComponent(pathname === '/' ? '/index.html' : pathname))
+    const rel = relative(rendererDir, file)
+    if (host !== 'dendra' || rel.startsWith('..')) return new Response('Not found', { status: 404 })
+    return net.fetch(pathToFileURL(file).href)
+  })
+}
+
+/**
+ * Whether `url` belongs to our renderer. Compares scheme and host rather than `URL.origin`,
+ * which Node reports as "null" for custom schemes like app:// (and "null" would match any
+ * opaque-origin page).
+ */
+const renderer = new URL(RENDERER_URL)
+function isRendererUrl(url: string): boolean {
+  try {
+    const u = new URL(url)
+    return u.protocol === renderer.protocol && u.host === renderer.host
+  } catch {
+    return false
+  }
+}
 
 const SYSTEM_PROMPT =
-  "You are a capable, thoughtful, and precise assistant. Your goal is to deeply understand the user's intent, ask clarifying questions when needed, think step-by - step through complex problems, provide clear and accurate answers. Always prioritize being truthful, nuanced, insightful, and efficient, tailoring your responses specifically to the user's needs and preferences" +
+  "You are a capable, thoughtful, and precise assistant. Your goal is to deeply understand the user's intent, ask clarifying questions when needed, think step-by - step through complex problems, provide clear and accurate answers. Always prioritize being truthful, nuanced, and insightful, tailoring your responses specifically to the user's needs and preferences" +
   'Use Markdown for formatting and fenced code blocks with a language tag for code. ' +
   'When the user quotes an excerpt from earlier in the conversation, focus your answer on that excerpt.'
 
@@ -72,11 +111,7 @@ async function result<T>(work: () => Promise<T>): Promise<Result<T>> {
 
 /** Only our own renderer may call into the main process. */
 function trusted(event: { senderFrame: { url: string } | null }): boolean {
-  try {
-    return !!event.senderFrame && new URL(event.senderFrame.url).origin === rendererOrigin
-  } catch {
-    return false
-  }
+  return !!event.senderFrame && isRendererUrl(event.senderFrame.url)
 }
 
 function handle<A extends unknown[], T>(
@@ -170,7 +205,7 @@ function createWindow() {
     return { action: 'deny' }
   })
   win.webContents.on('will-navigate', (event, url) => {
-    if (new URL(url).origin !== rendererOrigin) {
+    if (!isRendererUrl(url)) {
       event.preventDefault()
       if (/^https?:\/\//.test(url)) void shell.openExternal(url)
     }
@@ -180,6 +215,9 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (app.isPackaged) serveRenderer()
+  // The packaged app gets its icon from electron-builder; in development the Dock would show Electron's.
+  else app.dock?.setIcon(join(here, '../build/icon.png'))
   registerIpc()
   chatgpt.subscribe(broadcastSession)
   createWindow()

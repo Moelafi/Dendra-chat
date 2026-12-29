@@ -1,11 +1,11 @@
-import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
 import { FiBookmark, FiEdit2, FiMessageSquare, FiSearch, FiTrash2 } from 'react-icons/fi'
 import { LuGitBranch } from 'react-icons/lu'
 import { useDebounceValue, useLocalStorage } from 'usehooks-ts'
-import { db } from '../db/db'
+import { remove, update, where } from '../db/db'
 import { BOOKMARK_COLORS, type Bookmark, type BookmarkColor, type MsgNode, type Thread } from '../db/types'
 import { useActiveConversationId } from '../hooks/data'
+import { useLiveQuery } from '../hooks/useLiveQuery'
 import { openThread } from '../store/ui'
 import { colorClass } from './colors'
 
@@ -19,20 +19,24 @@ export function BookmarksPanel() {
   const [debounced] = useDebounceValue(query, 200)
   const [colors, setColors] = useState<BookmarkColor[]>([])
 
-  const data = useLiveQuery(async () => {
-    if (!conversationId) return { bookmarks: [], messages: [], threads: new Map<string, Thread>() }
-    const [bookmarks, nodes, threads] = await Promise.all([
-      db.bookmarks.where('conversationId').equals(conversationId).toArray(),
-      db.nodes.where('conversationId').equals(conversationId).toArray(),
-      db.threads.where('conversationId').equals(conversationId).toArray(),
-    ])
-    return {
-      bookmarks: bookmarks.sort((a, b) => b.createdAt - a.createdAt),
-      // Conversation order, across the main thread and every branch.
-      messages: nodes.filter((n) => n.role === 'user').sort((a, b) => a.createdAt - b.createdAt),
-      threads: new Map(threads.map((t) => [t.id, t])),
-    }
-  }, [conversationId])
+  const data = useLiveQuery(
+    async () => {
+      if (!conversationId) return { bookmarks: [], messages: [], threads: new Map<string, Thread>() }
+      const [bookmarks, nodes, threads] = await Promise.all([
+        where('bookmarks', 'conversationId', conversationId),
+        where('nodes', 'conversationId', conversationId),
+        where('threads', 'conversationId', conversationId),
+      ])
+      return {
+        bookmarks: bookmarks.sort((a, b) => b.createdAt - a.createdAt),
+        // Conversation order, across the main thread and every branch.
+        messages: nodes.filter((n) => n.role === 'user').sort((a, b) => a.createdAt - b.createdAt),
+        threads: new Map(threads.map((t) => [t.id, t])),
+      }
+    },
+    [conversationId],
+    ['bookmarks', 'nodes', 'threads'],
+  )
 
   const q = debounced.trim().toLowerCase()
   const bookmarks = (data?.bookmarks ?? []).filter(
@@ -192,7 +196,7 @@ function BookmarkItem({ bookmark: b, threadTitle }: { bookmark: Bookmark; thread
               onChange={(e) => setNote(e.target.value)}
               onBlur={() => {
                 setEditing(false)
-                void db.bookmarks.update(b.id, { note: note.trim() })
+                void update('bookmarks', b.id, { note: note.trim() })
               }}
               onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
               placeholder="Note"
@@ -207,7 +211,7 @@ function BookmarkItem({ bookmark: b, threadTitle }: { bookmark: Bookmark; thread
                   key={c}
                   type="button"
                   title={colorClass[c].label}
-                  onClick={() => db.bookmarks.update(b.id, { color: c })}
+                  onClick={() => update('bookmarks', b.id, { color: c })}
                   className="p-0.5"
                 >
                   <span className={`block size-2 rounded-full ${colorClass[c].dot} opacity-60 hover:opacity-100`} />
@@ -223,7 +227,7 @@ function BookmarkItem({ bookmark: b, threadTitle }: { bookmark: Bookmark; thread
               </button>
               <button
                 type="button"
-                onClick={() => db.bookmarks.delete(b.id)}
+                onClick={() => remove('bookmarks', b.id)}
                 className="rounded p-1 hover:text-red-300"
                 title="Delete"
               >

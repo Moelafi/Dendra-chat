@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { FiArrowUpRight, FiBookmark, FiCheck, FiCopy, FiCornerDownLeft, FiMessageCircle } from 'react-icons/fi'
+import { LuTextQuote } from 'react-icons/lu'
 import { useOnClickOutside } from 'usehooks-ts'
-import { db } from '../db/db'
+import { get } from '../db/db'
 import { addBookmark, createBranch, truncate } from '../db/ops'
 import { BOOKMARK_COLORS, type BookmarkColor } from '../db/types'
 import { useCopy } from '../hooks/useCopy'
@@ -123,7 +124,7 @@ export function SelectionToolbar() {
 
   async function saveBookmark() {
     if (!cap) return
-    const node = await db.nodes.get(cap.nodeId)
+    const node = await get('nodes', cap.nodeId)
     if (!node) return
     await addBookmark({
       conversationId: node.conversationId,
@@ -144,8 +145,8 @@ export function SelectionToolbar() {
   /** Ask in a new branch, then either jump into it or stay here while it answers. */
   async function ask(stay: boolean) {
     if (!cap || !question.trim()) return
-    const thread = await db.threads.get(cap.threadId)
-    const head = thread?.headNodeId ? await db.nodes.get(thread.headNodeId) : undefined
+    const thread = await get('threads', cap.threadId)
+    const head = thread?.headNodeId ? await get('nodes', thread.headNodeId) : undefined
     if (head?.status === 'streaming') return setError('This thread is still replying; try again in a moment.')
     const model = useUI.getState().model
     const anchor = { sourceNodeId: cap.nodeId, text: cap.text, start: cap.start, end: cap.end }
@@ -159,6 +160,14 @@ export function SelectionToolbar() {
       openThread(branch.id)
     }
     void sendMessage(branch.id, q, model, anchor)
+  }
+
+  /** Drop the snippet into this thread's message box, so the user can write around it. */
+  function quoteIt() {
+    if (!cap) return
+    useUI.getState().quoteInComposer(cap.threadId, cap.text)
+    window.getSelection()?.removeAllRanges()
+    close()
   }
 
   const width = mode === 'menu' ? 320 : 340
@@ -189,6 +198,7 @@ export function SelectionToolbar() {
         <div className="flex items-center gap-1">
           <ToolButton onClick={() => setMode('bookmark')} icon={<FiBookmark />} label="Bookmark" />
           <ToolButton onClick={() => setMode('ask')} icon={<FiMessageCircle />} label="Ask about this" />
+          <ToolButton onClick={quoteIt} icon={<LuTextQuote />} label="Quote" title="Quote in the message box" />
           <ToolButton onClick={() => copy(cap.text)} icon={copied ? <FiCheck /> : <FiCopy />} label="" title="Copy" />
         </div>
       ) : mode === 'bookmark' ? (
